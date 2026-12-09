@@ -4,7 +4,7 @@ import java.time.Instant;
 
 /**
  * Internal domain entity representing a book stored by the service.
- * Includes internal-only fields (such as acquisition cost and supplier notes)
+ * Includes internal-only fields (acquisition cost, supplier notes, active borrower email)
  * that are intentionally excluded from public API DTOs.
  */
 public class Book {
@@ -14,7 +14,8 @@ public class Book {
     private final String author;
     private final String isbn;
     private final int publishedYear;
-    private final boolean available;
+    private boolean available;
+    private String borrowerEmail;
     private final int internalCostCents;
     private final String supplierNotes;
     private final Instant createdAt;
@@ -62,6 +63,20 @@ public class Book {
 
     public boolean isAvailable() {
         return available;
+    }
+
+    public void markBorrowed(String borrowerEmail) {
+        this.available = false;
+        this.borrowerEmail = borrowerEmail;
+    }
+
+    public void markReturned() {
+        this.available = true;
+        this.borrowerEmail = null;
+    }
+
+    public String getBorrowerEmail() {
+        return borrowerEmail;
     }
 
     public int getInternalCostCents() {

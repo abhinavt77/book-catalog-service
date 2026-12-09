@@ -1,10 +1,13 @@
 package com.upstart.catalog.service;
 
 import com.upstart.catalog.dto.BookResponse;
+import com.upstart.catalog.dto.BorrowBookRequest;
+import com.upstart.catalog.dto.BorrowReceiptResponse;
 import com.upstart.catalog.dto.CreateBookRequest;
 import com.upstart.catalog.exception.BookNotFoundException;
 import com.upstart.catalog.model.Book;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -14,15 +17,18 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.springframework.stereotype.Service;
 
 /**
- * Manages the in-memory book catalog and maps internal Book entities to public BookResponse DTOs.
+ * Manages the in-memory book catalog, enforces business rules via CatalogPolicyService,
+ * and maps internal Book entities to public DTOs.
  */
 @Service
 public class BookCatalogService {
 
+    private final CatalogPolicyService policyService;
     private final Map<Long, Book> books = new ConcurrentHashMap<>();
     private final AtomicLong idSequence = new AtomicLong(0);
 
-    public BookCatalogService() {
+    public BookCatalogService(CatalogPolicyService policyService) {
+        this.policyService = policyService;
         seedInitialCatalog();
     }
 
@@ -48,24 +54,55 @@ public class BookCatalogService {
     }
 
     public BookResponse findById(Long id) {
-        Book book = books.get(id);
-        if (book == null) {
-            throw new BookNotFoundException(id);
-        }
-        return BookResponse.from(book);
+        return BookResponse.from(findBookOrThrow(id));
     }
 
-    public BookResponse create(CreateBookRequest request) {
+    public synchronized BookResponse create(CreateBookRequest request) {
+        String normalizedIsbn = policyService.normalizeIsbn(request.isbn());
+        policyService.ensureIsbnUnique(normalizedIsbn, books.values());
+
         boolean isAvailable = request.available() == null || request.available();
         Book saved = saveInternal(
                 request.title().trim(),
                 request.author().trim(),
-                request.isbn().trim(),
+                normalizedIsbn,
                 request.publishedYear(),
                 isAvailable,
                 0,
                 "Added via API");
         return BookResponse.from(saved);
+    }
+
+    public BorrowReceiptResponse borrowBook(Long id, BorrowBookRequest request) {
+        Book book = findBookOrThrow(id);
+        synchronized (book) {
+            policyService.ensureCanBorrow(book);
+            book.markBorrowed(request.borrowerEmail().trim());
+        }
+        LocalDate dueDate = policyService.calculateDueDate(request.days());
+        return new BorrowReceiptResponse(
+                book.getId(),
+                book.getTitle(),
+                request.borrowerEmail().trim(),
+                request.days(),
+                dueDate);
+    }
+
+    public BookResponse returnBook(Long id) {
+        Book book = findBookOrThrow(id);
+        synchronized (book) {
+            policyService.ensureCanReturn(book);
+            book.markReturned();
+        }
+        return BookResponse.from(book);
+    }
+
+    private Book findBookOrThrow(Long id) {
+        Book book = books.get(id);
+        if (book == null) {
+            throw new BookNotFoundException(id);
+        }
+        return book;
     }
 
     private Book saveInternal(

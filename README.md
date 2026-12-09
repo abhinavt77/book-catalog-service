@@ -1,6 +1,8 @@
-# Book Catalog Service (Task 01: First REST Controller)
+# Book Catalog Service (Tasks 01 & 02)
 
-A lightweight Spring Boot REST service exposing JSON endpoints backed by DTOs rather than internal domain entities.
+A Spring Boot REST service built across two tasks:
+- **Task 01 — First REST controller**: `@RestController` routes returning JSON DTOs (`BookResponse`, `ServiceStatusResponse`) rather than internal domain entities, runnable with a single command.
+- **Task 02 — Services and validation**: HTTP-only controllers, **constructor injection** across layers (`BookController` → `BookCatalogService` → `CatalogPolicyService`), **Bean Validation** on request bodies (`CreateBookRequest`, `BorrowBookRequest`), and a centralized `@RestControllerAdvice` JSON error handler (`GlobalExceptionHandler`).
 
 ## Prerequisites
 
@@ -33,19 +35,10 @@ The service starts on `http://localhost:8080`.
 
 ### 1. Health Check
 - `GET /api/health`
-- Returns service status as a `ServiceStatusResponse` DTO.
+- Returns `ServiceStatusResponse` DTO.
 
 ```bash
 curl http://localhost:8080/api/health
-```
-
-Example response:
-```json
-{
-  "status": "UP",
-  "service": "book-catalog-service",
-  "timestamp": "2026-12-08T17:00:00Z"
-}
 ```
 
 ### 2. List Books (with optional author filter)
@@ -58,31 +51,18 @@ curl http://localhost:8080/api/books
 curl "http://localhost:8080/api/books?author=kleppmann"
 ```
 
-Example response:
-```json
-[
-  {
-    "id": 1,
-    "title": "Clean Code",
-    "author": "Robert C. Martin",
-    "isbn": "978-0132350884",
-    "publishedYear": 2008,
-    "available": true
-  }
-]
-```
-
 ### 3. Get Book by ID
 - `GET /api/books/{id}`
-- Returns a `BookResponse` DTO, or HTTP `404 Not Found` with an `ErrorResponse` DTO if the ID does not exist.
+- Returns `BookResponse`, or `404 Not Found` JSON if missing.
 
 ```bash
 curl http://localhost:8080/api/books/1
 ```
 
-### 4. Create Book
+### 4. Create Book (Bean Validation + Duplicate ISBN Business Rule)
 - `POST /api/books`
-- Validates a `CreateBookRequest` DTO and returns HTTP `201 Created` with a `Location` header and the created `BookResponse` DTO (or HTTP `400 Bad Request` on validation failure).
+- Validates `CreateBookRequest` (`title` 1–120 chars, `author` 2–80 chars, `isbn` 10–17 digits/hyphens, `publishedYear` 1450–2100).
+- `CatalogPolicyService` rejects duplicate ISBNs with `409 Conflict` JSON.
 
 ```bash
 curl -X POST http://localhost:8080/api/books \
@@ -90,14 +70,46 @@ curl -X POST http://localhost:8080/api/books \
   -d '{"title":"Effective Java","author":"Joshua Bloch","isbn":"978-0134685991","publishedYear":2018,"available":true}'
 ```
 
+### 5. Borrow & Return a Book (Bean Validation + Service State Transitions)
+- `POST /api/books/{id}/borrow`
+  - Validates `BorrowBookRequest` (`borrowerEmail` valid `@Email`, `days` between `1` and `30`).
+  - Returns `BorrowReceiptResponse` with computed `dueDate`, or `409 Conflict` JSON if already unavailable.
+- `POST /api/books/{id}/return`
+  - Marks the book available again and returns the updated `BookResponse` DTO.
+
+```bash
+curl -X POST http://localhost:8080/api/books/1/borrow \
+  -H "Content-Type: application/json" \
+  -d '{"borrowerEmail":"reader@example.com","days":14}'
+
+curl -X POST http://localhost:8080/api/books/1/return
+```
+
+### Example JSON Validation Error Response (`400 Bad Request`)
+
+```json
+{
+  "status": 400,
+  "error": "Bad Request",
+  "message": "borrowerEmail: borrowerEmail must be a valid email address; days: days must not exceed 30",
+  "path": "/api/books/1/borrow",
+  "timestamp": "2026-12-09T13:30:00Z",
+  "fieldErrors": [
+    { "field": "borrowerEmail", "message": "borrowerEmail must be a valid email address" },
+    { "field": "days", "message": "days must not exceed 30" }
+  ]
+}
+```
+
 ## What I Did & Design Decisions
 
-1. **DTOs over Entities (`BookResponse` vs `Book`)**:
-   - The internal `Book` model (`com.upstart.catalog.model.Book`) includes internal fields (`internalCostCents`, `supplierNotes`, `createdAt`).
-   - Controllers return `BookResponse` Java records (`com.upstart.catalog.dto.BookResponse`), keeping internal fields decoupled from the public JSON contract.
-2. **In-Memory Seeded Store**:
-   - `BookCatalogService` uses a thread-safe `ConcurrentHashMap` seeded with 3 sample books on startup so the service can be built, run, and tested in one command with zero external setup.
-3. **Structured JSON Error Responses**:
-   - `GlobalExceptionHandler` (`@RestControllerAdvice`) converts missing-resource (`404`) and validation (`400`) errors into consistent `ErrorResponse` DTOs.
-4. **Maven Wrapper**:
-   - Included `mvnw` / `mvnw.cmd` so reviewers can run the app with a single command regardless of whether Maven is installed globally.
+1. **HTTP-Only Controllers (`BookController`, `HealthController`)**:
+   - Controllers contain zero business rules—no ISBN checks, availability transitions, or date calculations. They only map HTTP routes, trigger `@Valid` on request bodies, delegate to `BookCatalogService`, and return HTTP responses.
+2. **Constructor Injection Across Layers**:
+   - `BookController` receives `BookCatalogService` via its constructor, and `BookCatalogService` receives `CatalogPolicyService` via its constructor—keeping dependencies explicit, immutable (`final`), and directly unit-testable (`BookCatalogServiceTest`).
+3. **DTOs vs Internal Entities (`Book`)**:
+   - `Book` holds internal-only fields (`internalCostCents`, `supplierNotes`, `borrowerEmail`, `createdAt`) that are omitted from `BookResponse` and `BorrowReceiptResponse`.
+4. **Two-Layer Validation & Centralized JSON Error Handler**:
+   - Jakarta Bean Validation validates request DTO constraints before controller methods execute.
+   - `CatalogPolicyService` enforces domain rules (unique ISBN, borrow/return eligibility, due-date calculation).
+   - `GlobalExceptionHandler` (`@RestControllerAdvice`) turns validation failures (`400`), malformed JSON (`400`), type mismatches (`400`), missing books (`404`), and state/ISBN conflicts (`409`) into consistent `ErrorResponse` JSON payloads.

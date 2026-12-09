@@ -1,6 +1,8 @@
 package com.upstart.catalog.controller;
 
 import com.upstart.catalog.dto.BookResponse;
+import com.upstart.catalog.dto.BorrowBookRequest;
+import com.upstart.catalog.dto.BorrowReceiptResponse;
 import com.upstart.catalog.dto.CreateBookRequest;
 import com.upstart.catalog.service.BookCatalogService;
 import jakarta.validation.Valid;
@@ -17,7 +19,9 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 /**
- * REST controller exposing JSON endpoints for querying and adding books.
+ * Thin HTTP controller for catalog routes.
+ * Handles only HTTP mapping, request-body validation triggers, and response codes;
+ * all business logic is delegated to BookCatalogService via constructor injection.
  */
 @RestController
 @RequestMapping("/api/books")
@@ -47,5 +51,17 @@ public class BookController {
                 .buildAndExpand(created.id())
                 .toUri();
         return ResponseEntity.created(location).body(created);
+    }
+
+    @PostMapping("/{id}/borrow")
+    public BorrowReceiptResponse borrowBook(
+            @PathVariable Long id,
+            @Valid @RequestBody BorrowBookRequest request) {
+        return catalogService.borrowBook(id, request);
+    }
+
+    @PostMapping("/{id}/return")
+    public BookResponse returnBook(@PathVariable Long id) {
+        return catalogService.returnBook(id);
     }
 }
