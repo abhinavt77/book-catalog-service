@@ -1,68 +1,65 @@
-# Book Catalog Service (Tasks 01 & 02)
+# Book Catalog Service
 
-A Spring Boot REST service built across two tasks:
-- **Task 01 — First REST controller**: `@RestController` routes returning JSON DTOs (`BookResponse`, `ServiceStatusResponse`) rather than internal domain entities, runnable with a single command.
-- **Task 02 — Services and validation**: HTTP-only controllers, **constructor injection** across layers (`BookController` → `BookCatalogService` → `CatalogPolicyService`), **Bean Validation** on request bodies (`CreateBookRequest`, `BorrowBookRequest`), and a centralized `@RestControllerAdvice` JSON error handler (`GlobalExceptionHandler`).
+I built this Spring Boot REST API for Task 01 (First REST controller) and Task 02 (Services and validation). It manages a small in-memory book catalog with JSON endpoints, request body validation, and structured JSON error responses.
 
-## Prerequisites
+## Requirements
 
-- **Java 21+** (verified with JDK 25)
-- No external database or environment variables required; Maven Wrapper (`mvnw` / `mvnw.cmd`) is included so Maven does not need to be pre-installed.
+- Java 21 or newer (I ran and tested this on JDK 25)
+- No database or external config needed. I included the Maven Wrapper (`mvnw` and `mvnw.cmd`), so Maven doesn't need to be installed globally.
 
-## Run with a single command
+## How to run
 
-From the project root:
+Run the service from the project root with a single command:
 
-- **macOS / Linux:**
-  ```bash
-  ./mvnw spring-boot:run
-  ```
-- **Windows (PowerShell / CMD):**
-  ```powershell
-  .\mvnw.cmd spring-boot:run
-  ```
+On macOS / Linux:
+```bash
+./mvnw spring-boot:run
+```
 
-The service starts on `http://localhost:8080`.
+On Windows (PowerShell or CMD):
+```powershell
+.\mvnw.cmd spring-boot:run
+```
 
-## Run tests
+Once it starts, the API is available at `http://localhost:8080`.
 
+To run the tests:
 ```bash
 ./mvnw test
 ```
-*(or `.\mvnw.cmd test` on Windows)*
+(or `.\mvnw.cmd test` on Windows)
 
-## Documented Endpoints
+## Endpoints
 
-### 1. Health Check
-- `GET /api/health`
-- Returns `ServiceStatusResponse` DTO.
+### Health check
+`GET /api/health`
 
 ```bash
 curl http://localhost:8080/api/health
 ```
 
-### 2. List Books (with optional author filter)
-- `GET /api/books`
-- `GET /api/books?author={query}`
-- Returns `List<BookResponse>` DTOs.
+### List books (optional author filter)
+`GET /api/books`
+`GET /api/books?author=kleppmann`
 
 ```bash
 curl http://localhost:8080/api/books
 curl "http://localhost:8080/api/books?author=kleppmann"
 ```
 
-### 3. Get Book by ID
-- `GET /api/books/{id}`
-- Returns `BookResponse`, or `404 Not Found` JSON if missing.
+### Get a single book
+`GET /api/books/{id}`
+
+Returns the book DTO, or a `404` JSON error if the id doesn't exist.
 
 ```bash
 curl http://localhost:8080/api/books/1
 ```
 
-### 4. Create Book (Bean Validation + Duplicate ISBN Business Rule)
-- `POST /api/books`
-- Validates `CreateBookRequest` (`title` 1–120 chars, `author` 2–80 chars, `isbn` 10–17 digits/hyphens, `publishedYear` 1450–2100).
-- `CatalogPolicyService` rejects duplicate ISBNs with `409 Conflict` JSON.
+### Add a new book
+`POST /api/books`
+
+Validates the request body (`title`, `author`, `isbn` matching 10-17 digits/hyphens, `publishedYear` between 1450 and 2100) and rejects duplicate ISBNs with `409 Conflict`.
 
 ```bash
 curl -X POST http://localhost:8080/api/books \
@@ -70,12 +67,11 @@ curl -X POST http://localhost:8080/api/books \
   -d '{"title":"Effective Java","author":"Joshua Bloch","isbn":"978-0134685991","publishedYear":2018,"available":true}'
 ```
 
-### 5. Borrow & Return a Book (Bean Validation + Service State Transitions)
-- `POST /api/books/{id}/borrow`
-  - Validates `BorrowBookRequest` (`borrowerEmail` valid `@Email`, `days` between `1` and `30`).
-  - Returns `BorrowReceiptResponse` with computed `dueDate`, or `409 Conflict` JSON if already unavailable.
-- `POST /api/books/{id}/return`
-  - Marks the book available again and returns the updated `BookResponse` DTO.
+### Borrow and return a book
+`POST /api/books/{id}/borrow`
+`POST /api/books/{id}/return`
+
+Borrowing validates `borrowerEmail` and `days` (1 to 30) on the request body, marks the book unavailable, and returns a receipt with the due date. Trying to borrow an already borrowed book returns `409 Conflict`.
 
 ```bash
 curl -X POST http://localhost:8080/api/books/1/borrow \
@@ -85,7 +81,7 @@ curl -X POST http://localhost:8080/api/books/1/borrow \
 curl -X POST http://localhost:8080/api/books/1/return
 ```
 
-### Example JSON Validation Error Response (`400 Bad Request`)
+If validation fails, the global exception handler returns `400 Bad Request` with a `fieldErrors` list:
 
 ```json
 {
@@ -101,15 +97,10 @@ curl -X POST http://localhost:8080/api/books/1/return
 }
 ```
 
-## What I Did & Design Decisions
+## What I did and decisions I made
 
-1. **HTTP-Only Controllers (`BookController`, `HealthController`)**:
-   - Controllers contain zero business rules—no ISBN checks, availability transitions, or date calculations. They only map HTTP routes, trigger `@Valid` on request bodies, delegate to `BookCatalogService`, and return HTTP responses.
-2. **Constructor Injection Across Layers**:
-   - `BookController` receives `BookCatalogService` via its constructor, and `BookCatalogService` receives `CatalogPolicyService` via its constructor—keeping dependencies explicit, immutable (`final`), and directly unit-testable (`BookCatalogServiceTest`).
-3. **DTOs vs Internal Entities (`Book`)**:
-   - `Book` holds internal-only fields (`internalCostCents`, `supplierNotes`, `borrowerEmail`, `createdAt`) that are omitted from `BookResponse` and `BorrowReceiptResponse`.
-4. **Two-Layer Validation & Centralized JSON Error Handler**:
-   - Jakarta Bean Validation validates request DTO constraints before controller methods execute.
-   - `CatalogPolicyService` enforces domain rules (unique ISBN, borrow/return eligibility, due-date calculation).
-   - `GlobalExceptionHandler` (`@RestControllerAdvice`) turns validation failures (`400`), malformed JSON (`400`), type mismatches (`400`), missing books (`404`), and state/ISBN conflicts (`409`) into consistent `ErrorResponse` JSON payloads.
+- **DTOs instead of returning the entity:** My `Book` class has internal fields (`internalCostCents`, `supplierNotes`, `borrowerEmail`, `createdAt`) that callers shouldn't see. Instead of exposing `Book` directly, the endpoints return `BookResponse` and `BorrowReceiptResponse` records.
+- **Keeping controllers HTTP-only:** `BookController` and `HealthController` only map routes, trigger `@Valid` on incoming JSON, and return HTTP status codes. All catalog logic (duplicate ISBN checks, availability rules, due date calculation) sits in `BookCatalogService` and `CatalogPolicyService`.
+- **Constructor injection:** I wired `BookCatalogService` into `BookController` and `CatalogPolicyService` into `BookCatalogService` through constructors instead of field injection. That also made it easy to write plain unit tests in `BookCatalogServiceTest` without booting Spring.
+- **In-memory storage:** I used a `ConcurrentHashMap` seeded with 3 books at startup instead of a database so the app starts cleanly with one command and needs no setup.
+- **JSON error handling:** I added `GlobalExceptionHandler` with `@RestControllerAdvice` so missing books (`404`), conflicts (`409`), malformed JSON (`400`), bad path types (`400`), and Bean Validation failures (`400`) all return the same `ErrorResponse` shape.
